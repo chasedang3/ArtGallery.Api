@@ -35,7 +35,7 @@ builder.Services.AddCors(options =>
             .AllowAnyHeader()
             .AllowAnyMethod()
             //.WithOrigins("http://localhost:4200");
-            .WithOrigins("https://sai-gon-shop.vercel.app/");
+            .WithOrigins("https://sai-gon-shop.vercel.app");
     });
 });
 
