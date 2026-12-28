@@ -1,8 +1,8 @@
-﻿using ArtGallery.Api.Data;
-using ArtGallery.Api.DTOs;
+﻿using ArtGallery.Api.DTOs;
 using ArtGallery.Api.Entities;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using ArtGallery.Api.Services;
+using ArtGallery.Api.Services.Interfaces;
 
 namespace ArtGallery.Api.Controllers
 {
@@ -10,11 +10,11 @@ namespace ArtGallery.Api.Controllers
     [Route("api/[controller]")]
     public class ArtworksController : ControllerBase
     {
-        private readonly AppDbContext _context;
+        private readonly IArtworkService _artworkService;
 
-        public ArtworksController(AppDbContext context)
+        public ArtworksController(IArtworkService artworkService)
         {
-            _context = context;
+            _artworkService = artworkService;
         }
 
         // GET: api/artworks
@@ -32,86 +32,34 @@ namespace ArtGallery.Api.Controllers
             page = page < 1 ? 1 : page;
             pageSize = pageSize <= 0 ? 12 : pageSize;
 
-            IQueryable<Artwork> query = _context.Artworks;
-
-            if (!string.IsNullOrWhiteSpace(search))
-            {
-                query = query.Where(a =>
-                    EF.Functions.Like(a.Title ?? "", $"%{search}%") ||
-                    EF.Functions.Like(a.Description ?? "", $"%{search}%")
-                );
-            }
-
-            if (categoryId.HasValue)
-            {
-                query = query.Where(a =>
-                    a.ArtworkCategories.Any(ac => ac.CategoryId == categoryId.Value)
-                );
-            }
-
-            if (type.HasValue)
-            {
-                query = query.Where(a => a.Type == type.Value);
-            }
-
             if (all)
             {
-                var list = await query
-                    .OrderByDescending(a => a.CreatedAt)
-                    .Select(a => new ArtworkListDto
-                    {
-                        Id = a.Id,
-                        Title = a.Title,
-                        Description = a.Description,
-                        CreatedAt = a.CreatedAt,
-                        ImageUrl = a.ImageUrl,
-                        Type = a.Type,
-                        Price = a.Price,
-                        Categories = a.ArtworkCategories
-                            .Select(ac => new CategoryDto
-                            {
-                                Id = ac.Category.Id,
-                                Name = ac.Category.Name
-                            })
-                            .ToList()
-                    })
-                    .ToListAsync();
+                var totalItems = await _artworkService.CountArtworks(search, categoryId, type);
+                var list = await _artworkService.GetPaginatedArtworks(
+                    1,
+                    Math.Max(totalItems, 1),
+                    search,
+                    categoryId,
+                    type);
 
                 return Ok(list);
             }
 
             // ===== PAGING =====
-            var totalItems = await query.CountAsync();
-
-            var artworks = await query
-                .OrderByDescending(a => a.CreatedAt)
-                .Skip((page - 1) * pageSize)
-                .Take(pageSize)
-                .Select(a => new ArtworkListDto
-                {
-                    Id = a.Id,
-                    Title = a.Title,
-                    Description = a.Description,
-                    CreatedAt = a.CreatedAt,
-                    ImageUrl = a.ImageUrl,
-                    Type = a.Type,
-                    Price = a.Price,
-                    Categories = a.ArtworkCategories
-                        .Select(ac => new CategoryDto
-                        {
-                            Id = ac.Category.Id,
-                            Name = ac.Category.Name
-                        })
-                        .ToList()
-                })
-                .ToListAsync();
+            var totalItemsForPage = await _artworkService.CountArtworks(search, categoryId, type);
+            var artworks = await _artworkService.GetPaginatedArtworks(
+                page,
+                pageSize,
+                search,
+                categoryId,
+                type);
 
             return Ok(new
             {
                 page,
                 pageSize,
-                totalItems,
-                totalPages = (int)Math.Ceiling(totalItems / (double)pageSize),
+                totalItems = totalItemsForPage,
+                totalPages = (int)Math.Ceiling(totalItemsForPage / (double)pageSize),
                 items = artworks
             });
         }
@@ -120,131 +68,49 @@ namespace ArtGallery.Api.Controllers
         [HttpGet("{id:guid}")]
         public async Task<ActionResult> GetArtwork(Guid id)
         {
-            var artwork = await _context.Artworks
-                            .Include(a => a.ArtworkCategories)
-                            .ThenInclude(ac => ac.Category)
-                            .FirstOrDefaultAsync(a => a.Id == id);
+            var artwork = await _artworkService.GetArtworkById(id);
 
             if (artwork == null)
                 return NotFound();
 
-            return Ok(new ArtworkDto
-            {
-                Id = artwork.Id,
-                Title = artwork.Title,
-                Description = artwork.Description,
-                Price = artwork.Price,
-                Type = artwork.Type,
-                ImageUrl = artwork.ImageUrl,
-                Categories = artwork.ArtworkCategories
-                    .Select(ac => new CategoryDto
-                    {
-                        Id = ac.Category.Id,
-                        Name = ac.Category.Name
-                    }).ToList()
-            });
+            return Ok(artwork);
         }
 
         // POST: api/artworks
         [HttpPost]
         public async Task<IActionResult> CreateArtwork([FromBody] ArtworkCreateUpdateDto dto)
         {
-            // Defensive: normalize incoming category ids
-            var incomingCategoryIds = dto.CategoryIds ?? new List<Guid>();
-            var distinctIncomingCategoryIds = incomingCategoryIds.Distinct().ToList();
-
-            // Validate categories exist
-            var validCategoryIds = await _context.Categories
-                .Where(c => distinctIncomingCategoryIds.Contains(c.Id))
-                .Select(c => c.Id)
-                .ToListAsync();
-
-            if (validCategoryIds.Count != distinctIncomingCategoryIds.Count)
+            var result = await _artworkService.CreateArtwork(dto);
+            if (!result.Success)
             {
-                return BadRequest("One or more categories are invalid");
+                return BadRequest(result.Error);
             }
 
-            var artwork = new Artwork
-            {
-                Id = Guid.NewGuid(),
-                Title = dto.Title,
-                Description = dto.Description,
-                Price = dto.Price,
-                ImageUrl = dto.ImageUrl,
-                Type = dto.Type,
-                IsAvailable = dto.IsAvailable,
-                CreatedAt = DateTime.UtcNow,
-                ArtworkCategories = new List<ArtworkCategory>()
-            };
-
-            foreach (var categoryId in validCategoryIds)
-            {
-                artwork.ArtworkCategories.Add(new ArtworkCategory
-                {
-                    ArtworkId = artwork.Id,
-                    CategoryId = categoryId
-                });
-            }
-
-            _context.Artworks.Add(artwork);
-            await _context.SaveChangesAsync();
-
-            return CreatedAtAction(nameof(GetArtwork), new { id = artwork.Id }, new { id = artwork.Id });
+            var artworkId = result.ArtworkId!.Value;
+            return CreatedAtAction(nameof(GetArtwork), new { id = artworkId }, new { id = artworkId });
         }
 
         // PUT: api/artworks/{id}
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateArtwork(Guid id, ArtworkCreateUpdateDto dto)
         {
-            var artwork = await _context.Artworks
-                .Include(a => a.ArtworkCategories)
-                .FirstOrDefaultAsync(a => a.Id == id);
-
-            if (artwork == null)
-                return NotFound();
-
-            artwork.Title = dto.Title;
-            artwork.Description = dto.Description;
-            artwork.Price = dto.Price;
-            artwork.ImageUrl = dto.ImageUrl;
-            artwork.Type = dto.Type;
-            artwork.IsAvailable = dto.IsAvailable;
-
-            // cập nhật category
-            artwork.ArtworkCategories.Clear();
-
-            var incomingCategoryIds = dto.CategoryIds ?? new List<Guid>();
-            var distinctIncomingCategoryIds = incomingCategoryIds.Distinct().ToList();
-
-            var validCategoryIds = await _context.Categories
-                .Where(c => distinctIncomingCategoryIds.Contains(c.Id))
-                .Select(c => c.Id)
-                .ToListAsync();
-
-            foreach (var categoryId in validCategoryIds)
+            var result = await _artworkService.UpdateArtwork(id, dto);
+            return result switch
             {
-                artwork.ArtworkCategories.Add(new ArtworkCategory
-                {
-                    ArtworkId = artwork.Id,
-                    CategoryId = categoryId
-                });
-            }
-
-            await _context.SaveChangesAsync();
-            return NoContent();
+                ArtworkUpdateResult.Success => NoContent(),
+                ArtworkUpdateResult.NotFound => NotFound(),
+                ArtworkUpdateResult.InvalidInput => BadRequest(),
+                _ => throw new InvalidOperationException($"Unexpected artwork update result: {result}")
+            };
         }
 
         // DELETE: api/artworks/{id}
         [HttpDelete("{id:guid}")]
         public async Task<IActionResult> DeleteArtwork(Guid id)
         {
-            var artwork = await _context.Artworks.FindAsync(id);
-
-            if (artwork == null)
+            var deleted = await _artworkService.DeleteArtwork(id);
+            if (!deleted)
                 return NotFound();
-
-            _context.Artworks.Remove(artwork);
-            await _context.SaveChangesAsync();
 
             return NoContent();
         }

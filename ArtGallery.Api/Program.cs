@@ -1,4 +1,8 @@
 using ArtGallery.Api.Data;
+using ArtGallery.Api.Repositories;
+using ArtGallery.Api.Repositories.Interfaces;
+using ArtGallery.Api.Services;
+using ArtGallery.Api.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json.Serialization;
 
@@ -41,6 +45,9 @@ builder.Services.AddDbContext<AppDbContext>(options =>
         builder.Configuration.GetConnectionString("DefaultConnection")));
 
 builder.Services.AddScoped<CloudinaryService>();
+builder.Services.AddScoped<IArtworkRepository, ArtworkRepository>();
+builder.Services.AddScoped<ICategoryRepository, CategoryRepository>();
+builder.Services.AddScoped<IArtworkService, ArtworkService>();
 
 
 builder.Services.AddCors(options =>
