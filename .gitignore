@@ -12,8 +12,13 @@ obj/
 *.suo
 
 # ASP.NET Core
+# Local development secrets
 appsettings.Development.json
+secrets.json
 
 # OS
 Thumbs.db
 .DS_Store
+
+appsettings.Development.json
+secrets.json

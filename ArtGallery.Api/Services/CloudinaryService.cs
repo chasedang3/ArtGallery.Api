@@ -8,9 +8,9 @@ public class CloudinaryService
     public CloudinaryService(IConfiguration config)
     {
         var account = new Account(
-            config["Cloudinary:CloudName"],
-            config["Cloudinary:ApiKey"],
-            config["Cloudinary:ApiSecret"]
+            config["Cloudinary__CloudName"],
+            config["Cloudinary__ApiKey"],
+            config["Cloudinary__ApiSecret"]
         );
 
         _cloudinary = new Cloudinary(account);

@@ -1,3 +1,4 @@
+
 using ArtGallery.Api.Data;
 using ArtGallery.Api.Repositories;
 using ArtGallery.Api.Repositories.Interfaces;
@@ -11,10 +12,11 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     Args = args
 });
 
-// Disable file watching for configuration files.
+// Disable default configuration sources to avoid file watching.
 // Render's free Linux environment has a low inotify limit.
 builder.Configuration.Sources.Clear();
 
+// Load JSON configuration files without file watching.
 builder.Configuration
     .SetBasePath(builder.Environment.ContentRootPath)
     .AddJsonFile(
@@ -24,12 +26,20 @@ builder.Configuration
     .AddJsonFile(
         $"appsettings.{builder.Environment.EnvironmentName}.json",
         optional: true,
-        reloadOnChange: false)
-    .AddEnvironmentVariables();
+        reloadOnChange: false);
 
+// Load User Secrets only in Development.
+if (builder.Environment.IsDevelopment())
+{
+    builder.Configuration.AddUserSecrets<Program>(
+        optional: true
+    );
+}
+
+// Environment variables have the highest priority.
+builder.Configuration.AddEnvironmentVariables();
 
 // Add services to the container.
-
 builder.Services.AddControllers()
     .AddJsonOptions(opts =>
     {
@@ -50,7 +60,6 @@ builder.Services.AddScoped<ICategoryRepository, CategoryRepository>();
 builder.Services.AddScoped<IArtworkService, ArtworkService>();
 builder.Services.AddScoped<ICategoryService, CategoryService>();
 
-
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFE", policy =>
@@ -61,7 +70,6 @@ builder.Services.AddCors(options =>
             .WithOrigins("https://sai-gon-shop.vercel.app");
     });
 });
-
 
 var app = builder.Build();
 
