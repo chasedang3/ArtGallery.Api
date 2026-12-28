@@ -1,10 +1,12 @@
 ﻿using ArtGallery.Api.DTOs;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 
 namespace ArtGallery.Api.Controllers
 {
     [ApiController]
     [Route("api/upload")]
+    [Authorize(Roles = "Admin")]
     public class UploadController : ControllerBase
     {
         private readonly CloudinaryService _cloudinary;

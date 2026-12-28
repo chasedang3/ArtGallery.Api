@@ -1,5 +1,6 @@
 ﻿using ArtGallery.Api.DTOs;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using ArtGallery.Api.Services;
 using ArtGallery.Api.Services.Interfaces;
 
@@ -7,6 +8,7 @@ namespace ArtGallery.Api.Controllers;
 
 [ApiController]
 [Route("api/categories")]
+[Authorize(Roles = "Admin")]
 public class CategoryController : ControllerBase
 {
     private readonly ICategoryService _categoryService;
@@ -18,6 +20,7 @@ public class CategoryController : ControllerBase
 
     // GET: api/categories
     [HttpGet]
+    [AllowAnonymous]
     public async Task<IActionResult> GetAll()
     {
         var categories = await _categoryService.GetAllCategories();

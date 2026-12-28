@@ -1,9 +1,14 @@
 
 using ArtGallery.Api.Data;
+using ArtGallery.Api.Authentication;
+using ArtGallery.Api.Entities;
+using ArtGallery.Api.Provisioning;
 using ArtGallery.Api.Repositories;
 using ArtGallery.Api.Repositories.Interfaces;
 using ArtGallery.Api.Services;
 using ArtGallery.Api.Services.Interfaces;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json.Serialization;
 
@@ -54,6 +59,29 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(
         builder.Configuration.GetConnectionString("DefaultConnection")));
 
+builder.Services.AddIdentityCore<ApplicationUser>()
+    .AddRoles<IdentityRole<Guid>>()
+    .AddEntityFrameworkStores<AppDbContext>();
+
+var isProvisionAdminCommand = args.Length > 0 &&
+    string.Equals(args[0], "provision-admin", StringComparison.Ordinal);
+
+if (!isProvisionAdminCommand)
+{
+    var jwtSettings = JwtSettings.FromConfiguration(builder.Configuration);
+
+    builder.Services.AddSingleton(jwtSettings);
+    builder.Services.AddScoped<IAuthService, AuthService>();
+    builder.Services
+        .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer(options =>
+        {
+            options.MapInboundClaims = false;
+            options.TokenValidationParameters = jwtSettings.CreateTokenValidationParameters();
+        });
+    builder.Services.AddAuthorization();
+}
+
 builder.Services.AddScoped<CloudinaryService>();
 builder.Services.AddScoped<IArtworkRepository, ArtworkRepository>();
 builder.Services.AddScoped<ICategoryRepository, CategoryRepository>();
@@ -71,7 +99,28 @@ builder.Services.AddCors(options =>
     });
 });
 
-var app = builder.Build();
+await using var app = builder.Build();
+
+if (args.Length > 0 && string.Equals(args[0], "provision-admin", StringComparison.Ordinal))
+{
+    if (args.Length != 1)
+    {
+        Console.Error.WriteLine("The provision-admin command does not accept command-line arguments.");
+        return 2;
+    }
+
+    if (Console.IsInputRedirected)
+    {
+        Console.Error.WriteLine("The provision-admin command requires an interactive terminal.");
+        return 2;
+    }
+
+    return await AdminProvisioningCommand.RunAsync(
+        app.Services,
+        Console.In,
+        Console.Out,
+        ReadPasswordWithoutEcho);
+}
 
 app.UseCors("AllowFE");
 
@@ -83,8 +132,43 @@ if (app.Environment.IsDevelopment())
 
 // app.UseHttpsRedirection();
 
+app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
 
 app.Run();
+return 0;
+
+static string ReadPasswordWithoutEcho()
+{
+    var password = new System.Text.StringBuilder();
+
+    while (true)
+    {
+        var key = Console.ReadKey(intercept: true);
+
+        if (key.Key == ConsoleKey.Enter)
+        {
+            Console.WriteLine();
+            return password.ToString();
+        }
+
+        if (key.Key == ConsoleKey.Backspace)
+        {
+            if (password.Length > 0)
+            {
+                password.Length--;
+            }
+
+            continue;
+        }
+
+        if (!char.IsControl(key.KeyChar))
+        {
+            password.Append(key.KeyChar);
+        }
+    }
+}
+
+public partial class Program { }

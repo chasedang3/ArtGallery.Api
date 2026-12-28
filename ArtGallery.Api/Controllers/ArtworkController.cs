@@ -1,6 +1,7 @@
 ﻿using ArtGallery.Api.DTOs;
 using ArtGallery.Api.Entities;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using ArtGallery.Api.Services;
 using ArtGallery.Api.Services.Interfaces;
 
@@ -8,6 +9,7 @@ namespace ArtGallery.Api.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize(Roles = "Admin")]
     public class ArtworksController : ControllerBase
     {
         private readonly IArtworkService _artworkService;
@@ -20,6 +22,7 @@ namespace ArtGallery.Api.Controllers
         // GET: api/artworks
         // Supports paging, search, category filter, type filter, all=true
         [HttpGet]
+        [AllowAnonymous]
         public async Task<IActionResult> GetArtworks(
             int page = 1,
             int pageSize = 12,
@@ -66,6 +69,7 @@ namespace ArtGallery.Api.Controllers
 
         // GET: api/artworks/{id}
         [HttpGet("{id:guid}")]
+        [AllowAnonymous]
         public async Task<ActionResult> GetArtwork(Guid id)
         {
             var artwork = await _artworkService.GetArtworkById(id);
