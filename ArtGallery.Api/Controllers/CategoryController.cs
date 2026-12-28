@@ -1,9 +1,7 @@
-﻿using ArtGallery.Api.Data;
-using ArtGallery.Api.DTOs;
-using ArtGallery.Api.Entities;
+﻿using ArtGallery.Api.DTOs;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using System.Text.RegularExpressions;
+using ArtGallery.Api.Services;
+using ArtGallery.Api.Services.Interfaces;
 
 namespace ArtGallery.Api.Controllers;
 
@@ -11,27 +9,18 @@ namespace ArtGallery.Api.Controllers;
 [Route("api/categories")]
 public class CategoryController : ControllerBase
 {
-    private readonly AppDbContext _context;
+    private readonly ICategoryService _categoryService;
 
-    public CategoryController(AppDbContext context)
+    public CategoryController(ICategoryService categoryService)
     {
-        _context = context;
+        _categoryService = categoryService;
     }
 
     // GET: api/categories
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
-        var categories = await _context.Categories
-            .OrderBy(c => c.Name)
-            .Select(c => new
-            {
-                c.Id,
-                c.Name,
-                c.Slug
-            })
-            .ToListAsync();
-
+        var categories = await _categoryService.GetAllCategories();
         return Ok(categories);
     }
 
@@ -39,47 +28,26 @@ public class CategoryController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] CategoryCreateDto dto)
     {
-        if (string.IsNullOrWhiteSpace(dto.Name))
-            return BadRequest("Category name is required");
-
-        var slug = GenerateSlug(dto.Name);
-
-        var exists = await _context.Categories.AnyAsync(c => c.Slug == slug);
-        if (exists)
-            return BadRequest("Category already exists");
-
-        var category = new Category
+        var result = await _categoryService.CreateCategory(dto);
+        return result.Status switch
         {
-            Name = dto.Name.Trim(),
-            Slug = slug
+            CategoryCreateStatus.Success => Ok(result.Category),
+            CategoryCreateStatus.InvalidInput => BadRequest(result.Error ?? "Category name is required"),
+            CategoryCreateStatus.DuplicateSlug => BadRequest(result.Error ?? "Category already exists"),
+            _ => throw new InvalidOperationException($"Unexpected category create result: {result.Status}")
         };
-
-        _context.Categories.Add(category);
-        await _context.SaveChangesAsync();
-
-        return Ok(category);
     }
 
     // DELETE: api/categories/{id}
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        var category = await _context.Categories.FindAsync(id);
-        if (category == null)
-            return NotFound();
-
-        _context.Categories.Remove(category);
-        await _context.SaveChangesAsync();
-
-        return NoContent();
-    }
-
-    // helper: slug generator
-    private static string GenerateSlug(string input)
-    {
-        var slug = input.ToLower().Trim();
-        slug = Regex.Replace(slug, @"[^a-z0-9\s-]", "");
-        slug = Regex.Replace(slug, @"\s+", "-");
-        return slug;
+        var result = await _categoryService.DeleteCategory(id);
+        return result switch
+        {
+            CategoryDeleteResult.Success => NoContent(),
+            CategoryDeleteResult.NotFound => NotFound(),
+            _ => throw new InvalidOperationException($"Unexpected category delete result: {result}")
+        };
     }
 }
