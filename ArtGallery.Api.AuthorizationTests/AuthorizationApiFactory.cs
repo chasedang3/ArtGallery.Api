@@ -1,9 +1,12 @@
 using ArtGallery.Api.Data;
+using ArtGallery.Api.Authentication;
 using ArtGallery.Api.DTOs;
 using ArtGallery.Api.Entities;
+using ArtGallery.Api.Provisioning;
 using ArtGallery.Api.Services;
 using ArtGallery.Api.Services.Interfaces;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -14,12 +17,14 @@ using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
-using System.Text;
 
 namespace ArtGallery.Api.AuthorizationTests;
 
 public sealed class AuthorizationApiFactory : WebApplicationFactory<Program>
 {
+    public static readonly Guid AdminUserId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+    public static readonly Guid CustomerUserId = Guid.Parse("22222222-2222-4222-8222-222222222222");
+
     private readonly byte[] _signingKey = RandomNumberGenerator.GetBytes(64);
     private readonly string _issuer = $"authorization-tests-{Guid.NewGuid():N}";
     private readonly string _audience = $"authorization-tests-client-{Guid.NewGuid():N}";
@@ -27,18 +32,32 @@ public sealed class AuthorizationApiFactory : WebApplicationFactory<Program>
     private readonly string? _previousAudience = Environment.GetEnvironmentVariable("Jwt__Audience");
     private readonly string? _previousSigningKey = Environment.GetEnvironmentVariable("Jwt__SecretKey");
     private readonly string? _previousExpiration = Environment.GetEnvironmentVariable("Jwt__AccessTokenExpirationMinutes");
+    private readonly string? _previousAllowedHosts = Environment.GetEnvironmentVariable("AllowedHosts");
+    private readonly bool _seedAuthorizationUsers;
 
     public AuthorizationApiFactory()
+        : this(null, seedAuthorizationUsers: true)
     {
+    }
+
+    internal AuthorizationApiFactory(string? allowedHosts, bool seedAuthorizationUsers = true)
+    {
+        _seedAuthorizationUsers = seedAuthorizationUsers;
         Environment.SetEnvironmentVariable("Jwt__Issuer", _issuer);
         Environment.SetEnvironmentVariable("Jwt__Audience", _audience);
         Environment.SetEnvironmentVariable("Jwt__SecretKey", Convert.ToBase64String(_signingKey));
         Environment.SetEnvironmentVariable("Jwt__AccessTokenExpirationMinutes", "10");
+        if (allowedHosts is not null)
+        {
+            Environment.SetEnvironmentVariable("AllowedHosts", allowedHosts);
+        }
     }
 
     public string Issuer => _issuer;
 
     public string Audience => _audience;
+
+    public JwtSettings JwtSettings => Services.GetRequiredService<JwtSettings>();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -54,16 +73,39 @@ public sealed class AuthorizationApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<ICategoryService>();
             services.AddSingleton<ICategoryService, FakeCategoryService>();
 
-            services.RemoveAll<IAuthService>();
-            services.AddSingleton<IAuthService, FakeAuthService>();
+            services.AddControllers().AddApplicationPart(typeof(FallbackPolicyTestController).Assembly);
+
+            services.RemoveAll<IUserStore<ApplicationUser>>();
+            services.AddSingleton(provider =>
+            {
+                var store = ActivatorUtilities.CreateInstance<InMemoryIdentityUserStore>(provider);
+                if (_seedAuthorizationUsers)
+                {
+                    store.AddUser(AdminUserId, "admin-authorization-test@example.invalid", "Test-only-Password-42!", "Admin");
+                    store.AddUser(CustomerUserId, "customer-authorization-test@example.invalid", "Test-only-Password-42!", "Customer");
+                }
+                return store;
+            });
+            services.AddSingleton<IUserStore<ApplicationUser>>(provider =>
+                provider.GetRequiredService<InMemoryIdentityUserStore>());
+
+            services.RemoveAll<IRoleStore<IdentityRole<Guid>>>();
+            services.AddSingleton<InMemoryIdentityRoleStore>();
+            services.AddSingleton<IRoleStore<IdentityRole<Guid>>>(provider =>
+                provider.GetRequiredService<InMemoryIdentityRoleStore>());
+
+            services.RemoveAll<IProvisioningDatabaseSession>();
+            services.AddSingleton<InMemoryProvisioningDatabaseSession>();
+            services.AddSingleton<IProvisioningDatabaseSession>(provider =>
+                provider.GetRequiredService<InMemoryProvisioningDatabaseSession>());
 
             services.RemoveAll<CloudinaryService>();
             var cloudinaryConfiguration = new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["Cloudinary__CloudName"] = "authorization-test",
-                    ["Cloudinary__ApiKey"] = "not-a-real-key",
-                    ["Cloudinary__ApiSecret"] = "not-a-real-secret"
+                    ["Cloudinary:CloudName"] = "authorization-test",
+                    ["Cloudinary:ApiKey"] = "not-a-real-key",
+                    ["Cloudinary:ApiSecret"] = "not-a-real-secret"
                 })
                 .Build();
             services.AddSingleton(new CloudinaryService(cloudinaryConfiguration));
@@ -82,6 +124,7 @@ public sealed class AuthorizationApiFactory : WebApplicationFactory<Program>
             Environment.SetEnvironmentVariable("Jwt__Audience", _previousAudience);
             Environment.SetEnvironmentVariable("Jwt__SecretKey", _previousSigningKey);
             Environment.SetEnvironmentVariable("Jwt__AccessTokenExpirationMinutes", _previousExpiration);
+            Environment.SetEnvironmentVariable("AllowedHosts", _previousAllowedHosts);
         }
     }
 
@@ -90,12 +133,22 @@ public sealed class AuthorizationApiFactory : WebApplicationFactory<Program>
         string? issuer = null,
         string? audience = null,
         bool validSignature = true,
-        bool expired = false)
+        bool expired = false,
+        string? subject = null,
+        bool includeSubject = true)
     {
         var key = validSignature ? _signingKey : RandomNumberGenerator.GetBytes(64);
-        var claims = role is null
-            ? Array.Empty<Claim>()
-            : [new Claim("role", role)];
+        var claims = new List<Claim>();
+        if (includeSubject)
+        {
+            var defaultSubject = role == "Customer" ? CustomerUserId : AdminUserId;
+            claims.Add(new Claim(JwtRegisteredClaimNames.Sub, subject ?? defaultSubject.ToString("D")));
+        }
+
+        if (role is not null)
+        {
+            claims.Add(new Claim("role", role));
+        }
         var now = DateTime.UtcNow;
         var notBefore = expired ? now.AddMinutes(-20) : now.AddSeconds(-5);
         var expires = expired ? now.AddMinutes(-10) : now.AddMinutes(5);
@@ -112,7 +165,6 @@ public sealed class AuthorizationApiFactory : WebApplicationFactory<Program>
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 }
-
 internal sealed class FakeArtworkService : IArtworkService
 {
     public Task<List<ArtworkListDto>> GetPaginatedArtworks(
@@ -162,10 +214,4 @@ internal sealed class FakeCategoryService : ICategoryService
 
     public Task<CategoryDeleteResult> DeleteCategory(Guid id) =>
         Task.FromResult(CategoryDeleteResult.Success);
-}
-
-internal sealed class FakeAuthService : IAuthService
-{
-    public Task<AuthLoginResult> LoginAsync(LoginRequestDto request) =>
-        Task.FromResult(new AuthLoginResult(AuthLoginStatus.InvalidCredentials));
 }

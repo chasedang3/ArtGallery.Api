@@ -13,15 +13,18 @@ namespace ArtGallery.Api.Services;
 public sealed class AuthService : IAuthService
 {
     private readonly UserManager<ApplicationUser> _userManager;
+    private readonly SignInManager<ApplicationUser> _signInManager;
     private readonly JwtSettings _jwtSettings;
     private readonly ILogger<AuthService> _logger;
 
     public AuthService(
         UserManager<ApplicationUser> userManager,
+        SignInManager<ApplicationUser> signInManager,
         JwtSettings jwtSettings,
         ILogger<AuthService> logger)
     {
         _userManager = userManager;
+        _signInManager = signInManager;
         _jwtSettings = jwtSettings;
         _logger = logger;
     }
@@ -31,7 +34,16 @@ public sealed class AuthService : IAuthService
         try
         {
             var user = await _userManager.FindByEmailAsync(request.Email);
-            if (user is null || !await _userManager.CheckPasswordAsync(user, request.Password))
+            if (user is null)
+            {
+                return new AuthLoginResult(AuthLoginStatus.InvalidCredentials);
+            }
+
+            var signInResult = await _signInManager.CheckPasswordSignInAsync(
+                user,
+                request.Password,
+                lockoutOnFailure: true);
+            if (!signInResult.Succeeded)
             {
                 return new AuthLoginResult(AuthLoginStatus.InvalidCredentials);
             }
