@@ -49,8 +49,11 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationApiFactory>
                 yield return [method, path, "expired", (int)HttpStatusCode.Unauthorized];
                 yield return [method, path, "wrong-issuer", (int)HttpStatusCode.Unauthorized];
                 yield return [method, path, "wrong-audience", (int)HttpStatusCode.Unauthorized];
-                yield return [method, path, "no-role", (int)HttpStatusCode.Forbidden];
+                yield return [method, path, "admin-without-role-claim", (int)ExpectedAuthorizedStatus(path)];
                 yield return [method, path, "customer", (int)HttpStatusCode.Forbidden];
+                yield return [method, path, "forged-admin", (int)HttpStatusCode.Forbidden];
+                yield return [method, path, "missing-subject", (int)HttpStatusCode.Forbidden];
+                yield return [method, path, "invalid-subject", (int)HttpStatusCode.Forbidden];
                 yield return [method, path, "admin", (int)ExpectedAuthorizedStatus(path)];
             }
         }
@@ -107,8 +110,11 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationApiFactory>
                 "expired" => _factory.CreateToken(role: "Admin", expired: true),
                 "wrong-issuer" => _factory.CreateToken(role: "Admin", issuer: "wrong-issuer"),
                 "wrong-audience" => _factory.CreateToken(role: "Admin", audience: "wrong-audience"),
-                "no-role" => _factory.CreateToken(),
+                "admin-without-role-claim" => _factory.CreateToken(subject: AuthorizationApiFactory.AdminUserId.ToString("D")),
                 "customer" => _factory.CreateToken(role: "Customer"),
+                "forged-admin" => _factory.CreateToken(role: "Admin", subject: AuthorizationApiFactory.CustomerUserId.ToString("D")),
+                "missing-subject" => _factory.CreateToken(role: "Admin", includeSubject: false),
+                "invalid-subject" => _factory.CreateToken(role: "Admin", subject: "not-a-guid"),
                 "admin" => _factory.CreateToken(role: "Admin"),
                 _ => throw new InvalidOperationException($"Unknown test case: {authenticationCase}")
             };

@@ -3,12 +3,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using ArtGallery.Api.Services;
 using ArtGallery.Api.Services.Interfaces;
+using ArtGallery.Api.Authentication;
 
 namespace ArtGallery.Api.Controllers;
 
 [ApiController]
 [Route("api/categories")]
-[Authorize(Roles = "Admin")]
+[Authorize(Policy = CurrentAdminAuthorization.PolicyName)]
 public class CategoryController : ControllerBase
 {
     private readonly ICategoryService _categoryService;
